@@ -1,46 +1,65 @@
 #include "Vectorizer.h"
 #include <neroued/vectorizer/vectorizer.h>
 #include <neroued/vectorizer/logging.h>
+#include <QFile>
+#include <QString>
+#include <QDir>
+#include <QUuid>
 #include <filesystem>
-#include <iostream>
-#include <fstream>
 
-// Пространство имен библиотеки (согласно документации)
 namespace nv = neroued::vectorizer;
 namespace fs = std::filesystem;
 
-bool Vectorizer::ConvertBmpToSvg(const std::wstring& bmpPath, const std::wstring& svgPath, std::wstring& outError) {
+bool Vectorizer::ConvertBmpToSvg(const std::wstring& bmpPath,
+                                 const std::wstring& svgPath,
+                                 std::wstring& outError) {
     try {
-        // 1. Настройка логгера (отключаем лишний шум, оставляем только предупреждения и ошибки)
         nv::SetLogLevel(nv::LogLevel::Warn);
-
-        // 2. Создаем конфигурацию.
-        // Для конвертации обычных картинок (фото, скан, логотип) лучше всего использовать Auto 
-        // или соответствующий пресет. В данном случае берем Auto, он сам подберет метод (Abetting/Overlapping).
         auto cfg = nv::VectorizerConfig::FromPreset(nv::TracePreset::Auto);
 
-        // 3. Конвертация. Библиотека принимает std::filesystem::path напрямую
-        auto res = nv::Vectorize(fs::path(bmpPath), cfg);
+        // 1. Копируем BMP во временный файл с ASCII-путём
+        QString tempDir = QDir::tempPath();
+        QString uniqueName = "svgconv_" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".bmp";
+        QString tempBmp = tempDir + "/" + uniqueName;
 
-        // 4. Проверка на ошибки (если вектор пустой или библиотека вернула ошибку)
+        QFile src(QString::fromStdWString(bmpPath));
+        if (!src.open(QIODevice::ReadOnly)) {
+            outError = L"Не удалось открыть исходный BMP для копирования.";
+            return false;
+        }
+        QFile dst(tempBmp);
+        if (!dst.open(QIODevice::WriteOnly)) {
+            outError = L"Не удалось создать временный BMP.";
+            return false;
+        }
+        QByteArray bytes = src.readAll();
+        dst.write(bytes);
+        src.close();
+        dst.close();
+
+        // 2. Вызываем Vectorize с чистым ASCII-путём
+        auto res = nv::Vectorize(fs::path(tempBmp.toStdWString()), cfg);
+
+        // 3. Удаляем временный BMP
+        QFile::remove(tempBmp);
+
+        // 4. Проверка результата
         if (res.svg.empty()) {
             outError = L"Библиотека вернула пустой SVG. Возможно, изображение повреждено.";
             return false;
         }
 
-        // 5. Сохранение файла
-// В C++ API нет метода save(), поэтому записываем поле res.svg напрямую
-std::ofstream svgFile(fs::path(svgPath), std::ios::binary);
-if (svgFile.is_open()) {
-    svgFile << res.svg;
-    svgFile.close();
-} else {
-    outError = L"Не удалось открыть файл для записи SVG.";
-    return false;
-}
+        // 5. Сохраняем SVG по оригинальному (кириллическому) пути через QFile
+        QFile svgFile(QString::fromStdWString(svgPath));
+        if (!svgFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            outError = L"Не удалось открыть файл для записи SVG.";
+            return false;
+        }
+        svgFile.write(res.svg.data(), (qint64)res.svg.size());
+        svgFile.close();
 
-        // 6. Дополнительная валидация: убеждаемся, что файл реально создан
-        if (!fs::exists(svgPath) || fs::file_size(svgPath) == 0) {
+        // 6. Валидация
+        if (!svgFile.exists() || svgFile.size() == 0) {
             outError = L"SVG файл создан, но имеет размер 0 байт.";
             return false;
         }
@@ -48,8 +67,6 @@ if (svgFile.is_open()) {
         return true;
 
     } catch (const std::exception& e) {
-        // Ловим исключения от OpenCV или самого vectorizer
-        // Переводим std::string в std::wstring для нашего интерфейса
         std::string err(e.what());
         outError = std::wstring(err.begin(), err.end());
         return false;

@@ -4,6 +4,9 @@
 #include <iostream>
 #include <algorithm>
 #include <windows.h>
+#include <QFile>
+#include <QString>
+#include <QByteArray>
 
 namespace fs = std::filesystem;
 
@@ -75,62 +78,71 @@ bool CoreLogic::SafeDeleteOriginal(const std::wstring& bmpPath, const std::wstri
 
 // Чтение файла с автоопределением кодировки (UTF-8 BOM, UTF-8, ANSI/Windows-1251)
 std::wstring CoreLogic::ReadFileWithEncoding(const std::wstring& path, std::string& outEncoding) {
-    // ИСПРАВЛЕНИЕ: оборачиваем в std::filesystem::path для совместимости с g++
-    std::ifstream file(fs::path(path), std::ios::binary);
-    if (!file) return L"";
+    // --- Чтение через QFile (корректно работает с кириллицей в путях на Windows) ---
+    QFile file(QString::fromStdWString(path));
+    if (!file.open(QIODevice::ReadOnly)) return L"";
 
-    // Читаем первые 3 байта для проверки BOM
-    char bom[3];
-    file.read(bom, 3);
-    if (file.gcount() == 3 && (unsigned char)bom[0] == 0xEF && (unsigned char)bom[1] == 0xBB && (unsigned char)bom[2] == 0xBF) {
+    QByteArray data = file.readAll();
+    file.close();
+
+    std::string content(data.constData(), data.size());
+    if (content.empty()) return L"";
+
+    // --- Проверка BOM (UTF-8-BOM) ---
+    if (content.size() >= 3 &&
+        (unsigned char)content[0] == 0xEF &&
+        (unsigned char)content[1] == 0xBB &&
+        (unsigned char)content[2] == 0xBF) {
         outEncoding = "UTF-8-BOM";
-        std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::string body = content.substr(3);   // убираем BOM
+        return Utf8ToWstring(body);
+    }
+
+    // --- Надёжная проверка: валиден ли файл как UTF-8 ---
+    int check = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                    content.data(), (int)content.size(), nullptr, 0);
+    if (check > 0) {
+        outEncoding = "UTF-8";
         return Utf8ToWstring(content);
     }
-    else {
-        file.seekg(0, std::ios::beg);
-        std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        
-        // Простая эвристика: если есть нулевые байты (что-то не так) или пытаемся декодировать как UTF-8
-        bool isUtf8 = true;
-        for (size_t i = 0; i < content.size(); ++i) {
-            if ((unsigned char)content[i] > 127) {
-                // Если байт не является частью UTF-8 последовательности
-                if ((unsigned char)content[i] < 0xC0) { isUtf8 = false; break; }
-            }
-        }
 
-        if (isUtf8) {
-            outEncoding = "UTF-8";
-            return Utf8ToWstring(content);
-        } else {
-            // Считаем, что это Windows-1251
-            outEncoding = "CP1251";
-            int size_needed = MultiByteToWideChar(1251, 0, &content[0], (int)content.size(), NULL, 0);
-            std::wstring wstrTo(size_needed, 0);
-            MultiByteToWideChar(1251, 0, &content[0], (int)content.size(), &wstrTo[0], size_needed);
-            return wstrTo;
-        }
-    }
+    // --- Иначе считаем, что это Windows-1251 ---
+    outEncoding = "CP1251";
+    int size_needed = MultiByteToWideChar(1251, 0, content.data(),
+                                          (int)content.size(), nullptr, 0);
+    std::wstring wstrTo(size_needed, 0);
+    MultiByteToWideChar(1251, 0, content.data(), (int)content.size(),
+                        &wstrTo[0], size_needed);
+    return wstrTo;
 }
 
-bool CoreLogic::WriteFileWithEncoding(const std::wstring& path, const std::wstring& content, const std::string& encoding) {
-    //оборачиваем в std::filesystem::path для совместимости с g++
-    std::ofstream file(fs::path(path), std::ios::binary);
-    if (!file) return false;
+bool CoreLogic::WriteFileWithEncoding(const std::wstring& path,
+                                      const std::wstring& content,
+                                      const std::string& encoding) {
+    QByteArray data;
 
     if (encoding == "UTF-8-BOM") {
-        char bom[3] = { (char)0xEF, (char)0xBB, (char)0xBF };
-        file.write(bom, 3);
-        file << WstringToUtf8(content);
+        data.append((char)0xEF);
+        data.append((char)0xBB);
+        data.append((char)0xBF);
+        std::string utf8 = WstringToUtf8(content);
+        data.append(utf8.data(), (int)utf8.size());
     } else if (encoding == "UTF-8") {
-        file << WstringToUtf8(content);
+        std::string utf8 = WstringToUtf8(content);
+        data.append(utf8.data(), (int)utf8.size());
     } else if (encoding == "CP1251") {
-        int size_needed = WideCharToMultiByte(1251, 0, &content[0], (int)content.size(), NULL, 0, NULL, NULL);
+        int size_needed = WideCharToMultiByte(1251, 0, content.data(),
+                                              (int)content.size(), nullptr, 0, nullptr, nullptr);
         std::string strTo(size_needed, 0);
-        WideCharToMultiByte(1251, 0, &content[0], (int)content.size(), &strTo[0], size_needed, NULL, NULL);
-        file << strTo;
+        WideCharToMultiByte(1251, 0, content.data(), (int)content.size(),
+                            &strTo[0], size_needed, nullptr, nullptr);
+        data.append(strTo.data(), (int)strTo.size());
     }
+
+    QFile file(QString::fromStdWString(path));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+    file.write(data);
+    file.close();
     return true;
 }
 

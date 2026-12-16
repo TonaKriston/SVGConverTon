@@ -24,7 +24,7 @@
 #include <QListWidget>
 #include <QSettings>
 #include <QInputDialog>
-
+#include <QFile>
 
 // Базовый набор расширений, который предлагаем пользователю
 const QStringList SettingsDialog::defaultExtensions = {

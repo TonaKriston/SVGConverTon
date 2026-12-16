@@ -1,8 +1,11 @@
 #include <QApplication>
 #include <QStyleFactory>
+#include <clocale>
 #include "GUI.h"
 
 int main(int argc, char *argv[]) {
+    setlocale(LC_ALL, "");
+
     // Инициализация приложения Qt
     QApplication app(argc, argv);
 
