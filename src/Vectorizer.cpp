@@ -1,4 +1,5 @@
 #include "Vectorizer.h"
+#include <QFileInfo>
 #include <neroued/vectorizer/vectorizer.h>
 #include <neroued/vectorizer/logging.h>
 #include <QFile>
@@ -10,26 +11,32 @@
 namespace nv = neroued::vectorizer;
 namespace fs = std::filesystem;
 
-bool Vectorizer::ConvertBmpToSvg(const std::wstring& bmpPath,
-                                 const std::wstring& svgPath,
-                                 std::wstring& outError) {
+bool Vectorizer::ConvertImageToSvg(const std::wstring& imagePath,
+                                   const std::wstring& svgPath,
+                                   std::wstring& outError) {
     try {
         nv::SetLogLevel(nv::LogLevel::Warn);
         auto cfg = nv::VectorizerConfig::FromPreset(nv::TracePreset::Auto);
 
-        // 1. Копируем BMP во временный файл с ASCII-путём
+        // 1. Копируем изображение во временный файл с ASCII-путём,
+        //    сохраняя оригинальное расширение (библиотека определяет формат по содержимому/расширению).
         QString tempDir = QDir::tempPath();
-        QString uniqueName = "svgconv_" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".bmp";
-        QString tempBmp = tempDir + "/" + uniqueName;
+        QString srcPathQ = QString::fromStdWString(imagePath);
+        QString suffix = QFileInfo(srcPathQ).suffix(); // bmp / png / jpg / jpeg
+        if (suffix.isEmpty()) suffix = "bmp";
 
-        QFile src(QString::fromStdWString(bmpPath));
+        QString uniqueName = "svgconv_" + QUuid::createUuid().toString(QUuid::WithoutBraces)
+                             + "." + suffix;
+        QString tempImg = tempDir + "/" + uniqueName;
+
+        QFile src(srcPathQ);
         if (!src.open(QIODevice::ReadOnly)) {
-            outError = L"Не удалось открыть исходный BMP для копирования.";
+            outError = L"Не удалось открыть исходное изображение для копирования.";
             return false;
         }
-        QFile dst(tempBmp);
+        QFile dst(tempImg);
         if (!dst.open(QIODevice::WriteOnly)) {
-            outError = L"Не удалось создать временный BMP.";
+            outError = L"Не удалось создать временный файл изображения.";
             return false;
         }
         QByteArray bytes = src.readAll();
@@ -38,10 +45,10 @@ bool Vectorizer::ConvertBmpToSvg(const std::wstring& bmpPath,
         dst.close();
 
         // 2. Вызываем Vectorize с чистым ASCII-путём
-        auto res = nv::Vectorize(fs::path(tempBmp.toStdWString()), cfg);
+        auto res = nv::Vectorize(fs::path(tempImg.toStdWString()), cfg);
 
-        // 3. Удаляем временный BMP
-        QFile::remove(tempBmp);
+        // 3. Удаляем временный файл
+        QFile::remove(tempImg);
 
         // 4. Проверка результата
         if (res.svg.empty()) {

@@ -26,7 +26,8 @@
 #include <QInputDialog>
 #include <QFile>
 
-// Базовый набор расширений, который предлагаем пользователю
+// ============ SettingsDialog (текстовые расширения) ============
+
 const QStringList SettingsDialog::defaultExtensions = {
     ".txt", ".html", ".css", ".js", ".json",
     ".xml", ".md", ".csv", ".yaml", ".ini",
@@ -44,12 +45,9 @@ SettingsDialog::SettingsDialog(const QStringList& currentExtensions, QWidget* pa
     layout->addWidget(label);
 
     extList = new QListWidget(this);
-    // Заполняем список: базовые расширения + те, что уже были выбраны пользователем
     QStringList allExtensions = defaultExtensions;
     for (const QString& ext : currentExtensions) {
-        if (!allExtensions.contains(ext)) {
-            allExtensions.append(ext);
-        }
+        if (!allExtensions.contains(ext)) allExtensions.append(ext);
     }
 
     for (const QString& ext : allExtensions) {
@@ -59,7 +57,6 @@ SettingsDialog::SettingsDialog(const QStringList& currentExtensions, QWidget* pa
     }
     layout->addWidget(extList);
 
-    // Кнопки «Выбрать все» / «Снять все»
     QHBoxLayout* bulkLayout = new QHBoxLayout();
     selectAllBtn = new QPushButton("Выбрать все");
     clearAllBtn = new QPushButton("Снять все");
@@ -67,7 +64,6 @@ SettingsDialog::SettingsDialog(const QStringList& currentExtensions, QWidget* pa
     bulkLayout->addWidget(clearAllBtn);
     layout->addLayout(bulkLayout);
 
-    // OK / Cancel
     QHBoxLayout* btnLayout = new QHBoxLayout();
     okBtn = new QPushButton("OK");
     cancelBtn = new QPushButton("Отмена");
@@ -83,113 +79,200 @@ SettingsDialog::SettingsDialog(const QStringList& currentExtensions, QWidget* pa
 }
 
 void SettingsDialog::selectAll() {
-    for (int i = 0; i < extList->count(); ++i) {
+    for (int i = 0; i < extList->count(); ++i)
         extList->item(i)->setCheckState(Qt::Checked);
-    }
 }
 
 void SettingsDialog::clearAll() {
-    for (int i = 0; i < extList->count(); ++i) {
+    for (int i = 0; i < extList->count(); ++i)
         extList->item(i)->setCheckState(Qt::Unchecked);
-    }
 }
 
 QStringList SettingsDialog::getSelectedExtensions() const {
     QStringList result;
     for (int i = 0; i < extList->count(); ++i) {
         QListWidgetItem* item = extList->item(i);
-        if (item->checkState() == Qt::Checked) {
+        if (item->checkState() == Qt::Checked)
             result.append(item->text());
-        }
+    }
+    return result;
+}
+
+// ============ ImageSettingsDialog (расширения изображений) ============
+
+const QStringList ImageSettingsDialog::defaultExtensions = {
+    ".bmp", ".png", ".jpg", ".jpeg"
+};
+
+ImageSettingsDialog::ImageSettingsDialog(const QStringList& currentExtensions, QWidget* parent)
+    : QDialog(parent) {
+    setWindowTitle("Настройка расширений изображений");
+    resize(320, 300);
+
+    QVBoxLayout* layout = new QVBoxLayout(this);
+
+    QLabel* label = new QLabel("Отметьте расширения изображений, которые нужно конвертировать:");
+    layout->addWidget(label);
+
+    extList = new QListWidget(this);
+    QStringList allExtensions = defaultExtensions;
+    for (const QString& ext : currentExtensions) {
+        if (!allExtensions.contains(ext)) allExtensions.append(ext);
+    }
+
+    for (const QString& ext : allExtensions) {
+        QListWidgetItem* item = new QListWidgetItem(ext, extList);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(currentExtensions.contains(ext) ? Qt::Checked : Qt::Unchecked);
+    }
+    layout->addWidget(extList);
+
+    QHBoxLayout* bulkLayout = new QHBoxLayout();
+    selectAllBtn = new QPushButton("Выбрать все");
+    clearAllBtn = new QPushButton("Снять все");
+    bulkLayout->addWidget(selectAllBtn);
+    bulkLayout->addWidget(clearAllBtn);
+    layout->addLayout(bulkLayout);
+
+    QHBoxLayout* btnLayout = new QHBoxLayout();
+    okBtn = new QPushButton("OK");
+    cancelBtn = new QPushButton("Отмена");
+    btnLayout->addStretch();
+    btnLayout->addWidget(okBtn);
+    btnLayout->addWidget(cancelBtn);
+    layout->addLayout(btnLayout);
+
+    connect(selectAllBtn, &QPushButton::clicked, this, &ImageSettingsDialog::selectAll);
+    connect(clearAllBtn, &QPushButton::clicked, this, &ImageSettingsDialog::clearAll);
+    connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
+    connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
+}
+
+void ImageSettingsDialog::selectAll() {
+    for (int i = 0; i < extList->count(); ++i)
+        extList->item(i)->setCheckState(Qt::Checked);
+}
+
+void ImageSettingsDialog::clearAll() {
+    for (int i = 0; i < extList->count(); ++i)
+        extList->item(i)->setCheckState(Qt::Unchecked);
+}
+
+QStringList ImageSettingsDialog::getSelectedExtensions() const {
+    QStringList result;
+    for (int i = 0; i < extList->count(); ++i) {
+        QListWidgetItem* item = extList->item(i);
+        if (item->checkState() == Qt::Checked)
+            result.append(item->text());
     }
     return result;
 }
 
 // =========================================================================
-// Реализация Worker (Фоновый поток)
+// Worker
 // =========================================================================
-void Worker::process(const QString& folderPath, 
-                     bool recursive, 
-                     bool deleteOriginals, 
+void Worker::process(const QString& folderPath,
+                     bool recursive,
+                     bool deleteOriginals,
                      bool updateTexts,
-                     const QStringList& textExtensions) 
+                     const QStringList& textExtensions,
+                     const QStringList& imageExtensions)
 {
     stopRequested = false;
     QString stdFolderPath = QDir::toNativeSeparators(folderPath);
     std::wstring rootDir = stdFolderPath.toStdWString();
 
-    emit logMessage(QString("[%1] === Запуск обработки ===").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
-    emit logMessage("Поиск BMP файлов...");
+    emit logMessage(QString("[%1] === Запуск обработки ===")
+                    .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
 
-    // 1. Поиск BMP файлов (вызов вашей функции CoreLogic)
-    auto bmpFiles = CoreLogic::FindBmpFiles(rootDir, recursive);
-    
+    // Преобразуем список расширений изображений в std::vector<std::wstring>
+    std::vector<std::wstring> imgExts;
+    for (const QString& ext : imageExtensions) {
+        imgExts.push_back(ext.toStdWString());
+    }
+
+    emit logMessage("Поиск файлов изображений...");
+
+    // 1. Поиск изображений
+    auto imageFiles = CoreLogic::FindImageFiles(rootDir, recursive, imgExts);
+
     if (stopRequested) {
         emit logMessage("Операция отменена пользователем.");
         emit finished();
         return;
     }
 
-    if (bmpFiles.empty()) {
-        emit logMessage("BMP файлы не найдены.");
+    if (imageFiles.empty()) {
+        emit logMessage("Файлы изображений не найдены.");
         emit finished();
         return;
     }
 
-    emit logMessage(QString("Найдено BMP файлов: %1").arg(bmpFiles.size()));
-    emit progressUpdated(0, bmpFiles.size());
+    emit logMessage(QString("Найдено файлов изображений: %1").arg(imageFiles.size()));
+    emit progressUpdated(0, (int)imageFiles.size());
 
-    // Словарь для замены в текстах: { "image.bmp", "image.svg" }
+    // Словарь для замены в текстах: { "image.png", "image.svg" }
     std::vector<std::pair<std::wstring, std::wstring>> replaceMap;
 
     // 2. Пакетная векторизация
     int successCount = 0;
-    for (size_t i = 0; i < bmpFiles.size(); ++i) {
+    for (size_t i = 0; i < imageFiles.size(); ++i) {
         if (stopRequested) {
             emit logMessage("Процесс прерван пользователем на этапе конвертации.");
             break;
         }
 
-        const std::wstring& bmpPath = bmpFiles[i];
-        std::wstring svgPath = bmpPath;
-        svgPath.replace(svgPath.length() - 4, 4, L".svg"); // Замена расширения
+        const std::wstring& imgPath = imageFiles[i];
+        // Заменяем последнее расширение на .svg
+        size_t dotPos = imgPath.find_last_of(L'.');
+        std::wstring svgPath = imgPath;
+        if (dotPos != std::wstring::npos) {
+            svgPath.replace(dotPos, std::wstring::npos, L".svg");
+        } else {
+            svgPath += L".svg";
+        }
 
-        QString qBmpPath = QString::fromStdWString(bmpPath);
-        emit logMessage(QString("Конвертация: %1").arg(QFileInfo(qBmpPath).fileName()));
+        QString qImgPath = QString::fromStdWString(imgPath);
+        emit logMessage(QString("Конвертация: %1").arg(QFileInfo(qImgPath).fileName()));
 
         std::wstring error;
-        if (Vectorizer::ConvertBmpToSvg(bmpPath, svgPath, error)) {
+        if (Vectorizer::ConvertImageToSvg(imgPath, svgPath, error)) {
             successCount++;
-            
-            // Запоминаем для замены текста (берем только имя файла, чтобы искать везде)
-            std::wstring bmpName = QFileInfo(qBmpPath).fileName().toStdWString();
-            std::wstring svgName = bmpName;
-            svgName.replace(svgName.length() - 4, 4, L".svg");
-            replaceMap.push_back({bmpName, svgName});
 
-            // Удаление исходника (если включен чекбокс)
+            // Запоминаем для замены текста (имя файла с расширением)
+            std::wstring imgName = QFileInfo(qImgPath).fileName().toStdWString();
+            std::wstring svgName = imgName;
+            size_t dotPos2 = svgName.find_last_of(L'.');
+            if (dotPos2 != std::wstring::npos) {
+                svgName.replace(dotPos2, std::wstring::npos, L".svg");
+            } else {
+                svgName += L".svg";
+            }
+            replaceMap.push_back({imgName, svgName});
+
             if (deleteOriginals) {
                 std::wstring delError;
-                if (CoreLogic::SafeDeleteOriginal(bmpPath, svgPath, delError)) {
+                if (CoreLogic::SafeDeleteOriginal(imgPath, svgPath, delError)) {
                     emit logMessage("  -> Успешно. Исходник удален.");
                 } else {
-                    emit logMessage(QString("  -> SVG создан, но исходник не удален: %1").arg(QString::fromStdWString(delError)));
+                    emit logMessage(QString("  -> SVG создан, но исходник не удален: %1")
+                                    .arg(QString::fromStdWString(delError)));
                 }
             } else {
                 emit logMessage("  -> Успешно.");
             }
         } else {
-            emit logMessage(QString("  -> ОШИБКА: %1").arg(QString::fromStdWString(error)));
+            emit logMessage(QString("  -> ОШИБКА: %1")
+                            .arg(QString::fromStdWString(error)));
         }
 
-        emit progressUpdated(i + 1, bmpFiles.size());
+        emit progressUpdated((int)i + 1, (int)imageFiles.size());
     }
 
     // 3. Обновление ссылок в текстовых файлах
     if (updateTexts && !stopRequested && !replaceMap.empty()) {
         emit logMessage("=== Начало сканирования текстовых файлов ===");
-        
-        // Конвертируем QStringList из интерфейса в std::vector<std::wstring>
+
         std::vector<std::wstring> exts;
         for (const QString& ext : textExtensions) {
             exts.push_back(ext.toStdWString());
@@ -214,38 +297,35 @@ void Worker::process(const QString& folderPath,
     }
 
     emit logMessage(QString("=== Завершено. Успешно сконвертировано: %1 из %2 ===")
-                    .arg(successCount).arg(bmpFiles.size()));
+                    .arg(successCount).arg(imageFiles.size()));
     emit finished();
 }
 
 // =========================================================================
-// Реализация MainWindow (Графический интерфейс)
+// MainWindow
 // =========================================================================
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle("SVG ConverTon - Пакетная векторизация");
-    resize(700, 550);
+    resize(700, 600);
     setAcceptDrops(true);
 
-    loadSettings(); 
+    loadSettings();
     setupUI();
 
-    // Настройка потока
     workerThread = new QThread(this);
     worker = new Worker();
     worker->moveToThread(workerThread);
 
-    // Соединяем сигналы и слоты
     connect(workerThread, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &Worker::logMessage, this, &MainWindow::appendLog);
     connect(worker, &Worker::progressUpdated, this, &MainWindow::updateProgress);
     connect(worker, &Worker::finished, this, &MainWindow::onProcessFinished);
-    
+
     workerThread->start();
 }
 
 MainWindow::~MainWindow() {
-    // Корректно останавливаем поток при закрытии программы
     if (workerThread->isRunning()) {
         worker->requestStop();
         workerThread->quit();
@@ -259,7 +339,7 @@ void MainWindow::setupUI() {
 
     QVBoxLayout* mainLayout = new QVBoxLayout(centralWidget);
 
-    // --- 1. Выбор папки ---
+    // 1. Выбор папки
     QHBoxLayout* pathLayout = new QHBoxLayout();
     pathEdit = new QLineEdit();
     pathEdit->setPlaceholderText("Выберите рабочую папку или перетащите её сюда...");
@@ -268,53 +348,57 @@ void MainWindow::setupUI() {
     pathLayout->addWidget(browseBtn);
     mainLayout->addLayout(pathLayout);
 
-    // --- 2. Опции ---
-QFormLayout* optionsLayout = new QFormLayout();
-recursiveCheck = new QCheckBox("Искать во вложенных папках (рекурсивно)");
-deleteBmpCheck = new QCheckBox("Удалять исходные .bmp после конвертации");
-updateTextsCheck = new QCheckBox("Обновить ссылки в текстовых файлах");
-updateTextsCheck->setChecked(true);
+    // 2. Опции
+    QFormLayout* optionsLayout = new QFormLayout();
+    recursiveCheck = new QCheckBox("Искать во вложенных папках (рекурсивно)");
+    deleteBmpCheck = new QCheckBox("Удалять исходные файлы после конвертации");
+    updateTextsCheck = new QCheckBox("Обновить ссылки в текстовых файлах");
+    updateTextsCheck->setChecked(true);
 
-optionsLayout->addRow(recursiveCheck);
-optionsLayout->addRow(deleteBmpCheck);
-optionsLayout->addRow(updateTextsCheck);
+    optionsLayout->addRow(recursiveCheck);
+    optionsLayout->addRow(deleteBmpCheck);
+    optionsLayout->addRow(updateTextsCheck);
 
-// Кнопка настроек расширений
-settingsBtn = new QPushButton("Настройки расширений...");
-optionsLayout->addRow(settingsBtn);
+    // Кнопки настроек расширений
+    QHBoxLayout* settingsLayout = new QHBoxLayout();
+    settingsBtn = new QPushButton("Настройки текстовых расширений...");
+    imageSettingsBtn = new QPushButton("Настройки расширений изображений...");
+    settingsLayout->addWidget(settingsBtn);
+    settingsLayout->addWidget(imageSettingsBtn);
+    optionsLayout->addRow(settingsLayout);
 
-mainLayout->addLayout(optionsLayout);
+    mainLayout->addLayout(optionsLayout);
 
-// Подключение кнопки настроек
-connect(settingsBtn, &QPushButton::clicked, this, &MainWindow::openSettings);
+    connect(settingsBtn, &QPushButton::clicked, this, &MainWindow::openSettings);
+    connect(imageSettingsBtn, &QPushButton::clicked, this, &MainWindow::openImageSettings);
 
-    // --- 3. Кнопки управления ---
+    // 3. Кнопки управления
     QHBoxLayout* btnLayout = new QHBoxLayout();
     startBtn = new QPushButton("Старт");
     startBtn->setMinimumHeight(40);
     startBtn->setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold; font-size: 14px;");
-    
+
     cancelBtn = new QPushButton("Отмена");
     cancelBtn->setMinimumHeight(40);
-    cancelBtn->setEnabled(false); // Изначально неактивна
+    cancelBtn->setEnabled(false);
     cancelBtn->setStyleSheet("background-color: #f44336; color: white; font-weight: bold; font-size: 14px;");
 
     btnLayout->addWidget(startBtn);
     btnLayout->addWidget(cancelBtn);
     mainLayout->addLayout(btnLayout);
 
-    // --- 4. Прогресс-бар ---
+    // 4. Прогресс-бар
     progressBar = new QProgressBar();
     progressBar->setValue(0);
     mainLayout->addWidget(progressBar);
 
-    // --- 5. Лог-окно ---
+    // 5. Лог-окно
     logWindow = new QTextEdit();
     logWindow->setReadOnly(true);
     logWindow->setFont(QFont("Consolas", 9));
     mainLayout->addWidget(logWindow);
 
-    // --- Подключение слотов ---
+    // Подключение слотов
     connect(browseBtn, &QPushButton::clicked, this, &MainWindow::selectFolder);
     connect(startBtn, &QPushButton::clicked, this, &MainWindow::startProcessing);
     connect(cancelBtn, &QPushButton::clicked, this, &MainWindow::cancelProcessing);
@@ -334,7 +418,12 @@ void MainWindow::startProcessing() {
         return;
     }
 
-    // Если обновление текстов включено, но расширения не выбраны — предупредим
+    if (selectedImageExtensions.isEmpty()) {
+        QMessageBox::warning(this, "Ошибка",
+            "Не выбрано ни одного расширения изображений. Откройте «Настройки расширений изображений...».");
+        return;
+    }
+
     if (updateTextsCheck->isChecked() && selectedExtensions.isEmpty()) {
         QMessageBox::warning(this, "Ошибка",
             "Не выбрано ни одного расширения текстовых файлов. Откройте «Настройки расширений...».");
@@ -345,13 +434,13 @@ void MainWindow::startProcessing() {
     logWindow->clear();
     progressBar->setValue(0);
 
-    // Используем выбранные пользователем расширения
     QMetaObject::invokeMethod(worker, "process", Qt::QueuedConnection,
         Q_ARG(QString, path),
         Q_ARG(bool, recursiveCheck->isChecked()),
         Q_ARG(bool, deleteBmpCheck->isChecked()),
         Q_ARG(bool, updateTextsCheck->isChecked()),
-        Q_ARG(QStringList, selectedExtensions)
+        Q_ARG(QStringList, selectedExtensions),
+        Q_ARG(QStringList, selectedImageExtensions)
     );
 }
 
@@ -363,7 +452,6 @@ void MainWindow::cancelProcessing() {
 
 void MainWindow::appendLog(const QString& text) {
     logWindow->append(text);
-    // Автопрокрутка вниз
     logWindow->verticalScrollBar()->setValue(logWindow->verticalScrollBar()->maximum());
 }
 
@@ -383,24 +471,30 @@ void MainWindow::setControlsEnabled(bool enabled) {
     recursiveCheck->setEnabled(enabled);
     deleteBmpCheck->setEnabled(enabled);
     updateTextsCheck->setEnabled(enabled);
-    cancelBtn->setEnabled(!enabled); // Отмена доступна только во время работы
+    cancelBtn->setEnabled(!enabled);
     settingsBtn->setEnabled(enabled);
+    imageSettingsBtn->setEnabled(enabled);
 }
 
 void MainWindow::loadSettings() {
     QSettings settings("SVGConverTon", "Settings");
     selectedExtensions = settings.value("textExtensions").toStringList();
 
-    // Если настроек ещё нет — берём расширения по умолчанию из ТЗ
     if (selectedExtensions.isEmpty()) {
         selectedExtensions = {".txt", ".html", ".css", ".js", ".json",
                               ".xml", ".md", ".csv", ".yaml", ".ini"};
+    }
+
+    selectedImageExtensions = settings.value("imageExtensions").toStringList();
+    if (selectedImageExtensions.isEmpty()) {
+        selectedImageExtensions = {".bmp", ".png", ".jpg", ".jpeg"};
     }
 }
 
 void MainWindow::saveSettings() {
     QSettings settings("SVGConverTon", "Settings");
     settings.setValue("textExtensions", selectedExtensions);
+    settings.setValue("imageExtensions", selectedImageExtensions);
 }
 
 void MainWindow::openSettings() {
@@ -408,14 +502,21 @@ void MainWindow::openSettings() {
     if (dlg.exec() == QDialog::Accepted) {
         selectedExtensions = dlg.getSelectedExtensions();
         saveSettings();
-        appendLog(QString("Настройки сохранены. Выбрано расширений: %1")
+        appendLog(QString("Настройки текстовых расширений сохранены. Выбрано: %1")
                   .arg(selectedExtensions.size()));
     }
 }
 
-// =========================================================================
-// Drag & Drop (перетаскивание папок)
-// =========================================================================
+void MainWindow::openImageSettings() {
+    ImageSettingsDialog dlg(selectedImageExtensions, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        selectedImageExtensions = dlg.getSelectedExtensions();
+        saveSettings();
+        appendLog(QString("Настройки расширений изображений сохранены. Выбрано: %1")
+                  .arg(selectedImageExtensions.size()));
+    }
+}
+
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
     if (event->mimeData()->hasUrls()) {
         event->acceptProposedAction();
@@ -426,7 +527,6 @@ void MainWindow::dropEvent(QDropEvent* event) {
     const QMimeData* mimeData = event->mimeData();
     if (mimeData->hasUrls()) {
         QList<QUrl> urlList = mimeData->urls();
-        // Берем только первый путь (если перетащили папку)
         QString path = urlList.at(0).toLocalFile();
         if (QDir(path).exists()) {
             pathEdit->setText(path);

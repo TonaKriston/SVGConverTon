@@ -4,7 +4,6 @@
 #include <functional>
 #include <atomic>
 
-// Структура для хранения результатов обработки текстового файла
 struct TextReplaceResult {
     std::wstring filePath;
     int replacementsCount = 0;
@@ -14,17 +13,19 @@ struct TextReplaceResult {
 
 class CoreLogic {
 public:
-    // Функция для поиска всех .bmp файлов в директории (с учетом рекурсии)
-    static std::vector<std::wstring> FindBmpFiles(const std::wstring& rootDir, bool recursive);
+    // Поиск файлов изображений с заданными расширениями (например, {L".bmp", L".png"})
+    static std::vector<std::wstring> FindImageFiles(const std::wstring& rootDir,
+                                                    bool recursive,
+                                                    const std::vector<std::wstring>& extensions);
 
-    // Функция для безопасного удаления исходного BMP
-    // Возвращает true только если SVG существует, не поврежден и больше 0 байт
-    static bool SafeDeleteOriginal(const std::wstring& bmpPath, const std::wstring& svgPath, std::wstring& outError);
+    // Безопасное удаление исходного изображения
+    static bool SafeDeleteOriginal(const std::wstring& srcPath,
+                                   const std::wstring& svgPath,
+                                   std::wstring& outError);
 
-    // Обновление ссылок в текстовых файлах. 
-    // bmpToSvgMap: словарь, где ключ - старое имя (например, "Logo.BMP"), значение - новое ("Logo.svg")
-    // extensions: список расширений для сканирования (например, {L".txt", L".html"})
-    // stopFlag: атомарный флаг для безопасной отмены процесса
+    // Обновление ссылок в текстовых файлах.
+    // bmpToSvgMap: ключ — старое имя (например, "Logo.BMP" или "pic.png"),
+    //              значение — новое имя ("Logo.svg" / "pic.svg")
     static std::vector<TextReplaceResult> UpdateTextFiles(
         const std::wstring& rootDir,
         bool recursive,
@@ -34,10 +35,11 @@ public:
     );
 
 private:
-    // Вспомогательные функции для работы с кодировками
     static std::wstring ReadFileWithEncoding(const std::wstring& path, std::string& outEncoding);
-    static bool WriteFileWithEncoding(const std::wstring& path, const std::wstring& content, const std::string& encoding);
-    
-    // Умная замена с учетом границ слов и путей
-    static int SmartReplace(std::wstring& text, const std::wstring& searchBmp, const std::wstring& replaceSvg);
+    static bool WriteFileWithEncoding(const std::wstring& path,
+                                      const std::wstring& content,
+                                      const std::string& encoding);
+    static int SmartReplace(std::wstring& text,
+                            const std::wstring& searchBmp,
+                            const std::wstring& replaceSvg);
 };
